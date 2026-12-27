@@ -1,0 +1,178 @@
+#include "convolution.h"
+#include <algorithm>
+#include <type_traits>
+#include <vector>
+
+using namespace Filtering;
+
+// returns either int or float (depending on the convolution parameters)
+// regardless of the bit depths
+// bit depth is templated to pixel_t
+// vectors[x] = sum of horizontal[i] * pSrc[x - nHorizontal / 2 + i], the edge pixels repeated outside the row
+// (any width, also below the kernel size)
+template<class Type, class pixel_t>
+void compute_line_t(const pixel_t* pSrc, const Type* horizontal, const int nHorizontal, int nWidth, Type* vectors)
+{
+  const int r = nHorizontal / 2;
+  const int x0 = std::min(r, nWidth);
+  const int x1 = std::max(x0, nWidth - (nHorizontal - 1 - r));
+  auto edge = [&](int x) {
+    Type nSum = 0;
+    for (int i = 0; i < nHorizontal; i++) {
+      const int xx = std::min(std::max(x - r + i, 0), nWidth - 1);
+      nSum += Type(pSrc[xx]) * horizontal[i];
+    }
+    return nSum;
+    };
+  for (int x = 0; x < x0; x++)
+    vectors[x] = edge(x);
+  for (int x = x0; x < x1; x++) {
+    Type nSum = 0;
+    for (int i = 0; i < nHorizontal; i++)
+      nSum += Type(pSrc[x - r + i]) * horizontal[i];
+    vectors[x] = nSum;
+  }
+  for (int x = x1; x < nWidth; x++)
+    vectors[x] = edge(x);
+}
+
+// integer pixels: clamped to 0..pixelMax (float sums rounded, in double as before); float pixels: no clamp
+template<class Type, class pixel_t>
+static pixel_t clamp_pixel(Type a, int pixelMax)
+{
+  if constexpr (sizeof(pixel_t) == 4)
+    return a;
+  else if constexpr (std::is_floating_point<Type>::value)
+    return a < 0.0 ? 0 : (a > pixelMax ? pixel_t(pixelMax) : pixel_t(a + 0.5));
+  else
+    return a < 0 ? 0 : (a > pixelMax ? pixel_t(pixelMax) : pixel_t(a));
+}
+
+template<class Type>
+struct NOP{
+   static Type function(Type x) { return x; }
+};
+
+template<class Type>
+struct MIRROR {
+   static Type function(Type x) { return x < 0 ? -x : x; }
+};
+
+template<class Type, class SaturateOp, class pixel_t>
+class HorizontalVectors {
+   std::vector<std::vector<Type>> horizontals;
+   std::vector<Type *> uncircled_horizontals;
+   int nVertical;
+   int nIdx;
+public:
+   HorizontalVectors(int nWidth, int nVertical) : horizontals(nVertical, std::vector<Type>(nWidth)), uncircled_horizontals(nVertical), nVertical(nVertical), nIdx(0) {}
+   Type *get_line(int _nIdx)
+   {
+      if ( _nIdx + this->nIdx < nVertical )
+         return horizontals[_nIdx + this->nIdx].data();
+      else
+         return horizontals[_nIdx + this->nIdx - nVertical].data();
+   }
+   void next_line()
+   {
+      nIdx++;
+      if ( nIdx >= nVertical )
+         nIdx = 0;
+   }
+   void compute_verticals(pixel_t *pDst, const Type *vertical, int nWidth, Type nNormalization, int pixelMax)
+   {
+      for ( int i = 0; i < nVertical; i++ )
+         uncircled_horizontals[i] = get_line(i);
+
+      for ( int i = 0; i < nWidth; i++ )
+      {
+         Type nSum = 0;
+         for ( int j = 0; j < nVertical; j++ )
+            nSum += uncircled_horizontals[j][i] * vertical[j];
+         pDst[i] = clamp_pixel<Type, pixel_t>((SaturateOp::function(nSum) + (sizeof(pixel_t) == 4 ? 0 : (nNormalization / 2))) / nNormalization, pixelMax);
+         // for float (sizeof==4): don't add normalization/2. This is a rounding for integer. If normalization = 1.0, (totals parameter)
+         // then it would shift all float values to with 0.5 which is half of its whole range!)
+      }
+   }
+};
+
+template<class Type> bool isNull(Type val) { UNUSED(val); return false; }
+template<> bool isNull<double>(double val) { return val < 0.001f && val > -0.001f; }
+template<> bool isNull<float>(float val) { return val < 0.001f && val > -0.001f; }
+template<> bool isNull<int>(int val) { return val == 0; }
+
+template<class Type>
+Type compute_norm_t(const Type *horizontal, const Type *vertical, int nHorizontal, int nVertical)
+{
+   Type nSum = 0;
+   for ( int i = 0; i < nVertical; i++ )
+      for ( int j = 0; j < nHorizontal; j++ )
+         nSum += horizontal[j] * vertical[i];
+
+   if ( isNull<Type>(nSum) )
+      return 1;
+
+   return nSum;
+}
+
+
+template<class Type, class SaturateOp, class pixel_t>
+void convolution_t(pixel_t* pDst, ptrdiff_t nDstPitch, const pixel_t* pSrc, ptrdiff_t nSrcPitch,
+  void* _horizontal, void* _vertical, void* _total, const int nHorizontal, const int nVertical,
+  int nWidth, int nHeight, int bits_per_pixel)
+{
+  nDstPitch /= sizeof(pixel_t);
+  nSrcPitch /= sizeof(pixel_t);
+
+  const Type* horizontal = static_cast<const Type*>(_horizontal);
+  const Type* vertical = static_cast<const Type*>(_vertical);
+
+  if (nWidth <= 0 || nHeight <= 0)
+    return;
+
+  const Type nNormalization = _total ? *static_cast<const Type*>(_total) : compute_norm_t<Type>(horizontal, vertical, nHorizontal, nVertical);
+
+  HorizontalVectors<Type, SaturateOp, pixel_t> horizontals(nWidth, nVertical);
+
+  // line j of the window of output row y: source row y - nVertical / 2 + j, the edge rows repeated outside
+  // the plane (any height, also below the kernel size)
+  const int r = nVertical / 2;
+  auto row = [&](int y) { return pSrc + std::min(std::max(y, 0), nHeight - 1) * nSrcPitch; };
+
+  for (int j = 0; j < nVertical - 1; j++)
+    compute_line_t<Type, pixel_t>(row(j - r), horizontal, nHorizontal, nWidth, horizontals.get_line(j));
+
+  for (int y = 0; y < nHeight; y++)
+  {
+    compute_line_t<Type, pixel_t>(row(y - r + nVertical - 1), horizontal, nHorizontal, nWidth, horizontals.get_line(nVertical - 1));
+    horizontals.compute_verticals(pDst, vertical, nWidth, nNormalization, (1 << bits_per_pixel) - 1);
+    horizontals.next_line();
+    pDst += nDstPitch;
+  }
+}
+
+template<class Type, class SaturateOp, class pixel_t, int bits_per_pixel>
+void convolution_fixed_t(pixel_t* pDst, ptrdiff_t nDstPitch, const pixel_t* pSrc, ptrdiff_t nSrcPitch,
+  void* _horizontal, void* _vertical, void* _total, const int nHorizontal, const int nVertical,
+  int nWidth, int nHeight)
+{
+  convolution_t<Type, SaturateOp, pixel_t>(pDst, nDstPitch, pSrc, nSrcPitch, _horizontal, _vertical, _total, nHorizontal, nVertical, nWidth, nHeight, bits_per_pixel);
+}
+
+namespace Filtering { namespace MaskTools { namespace Filters { namespace Convolution {
+
+Processor *convolution_i_s_c = &::convolution_fixed_t<int, struct NOP<int>, uint8_t, 8>;
+Processor *convolution_f_s_c = &::convolution_fixed_t<float, struct NOP<float>, uint8_t, 8>;
+Processor *convolution_i_m_c = &::convolution_fixed_t<int, struct MIRROR<int>, uint8_t, 8>;
+Processor *convolution_f_m_c = &::convolution_fixed_t<float, struct MIRROR<float>, uint8_t, 8>;
+
+Processor16 *convolution_i_s_16_c = &::convolution_t<int, struct NOP<int>, uint16_t>;
+Processor16 *convolution_f_s_16_c = &::convolution_t<float, struct NOP<float>, uint16_t>;
+Processor16 *convolution_i_m_16_c = &::convolution_t<int, struct MIRROR<int>, uint16_t>;
+Processor16 *convolution_f_m_16_c = &::convolution_t<float, struct MIRROR<float>, uint16_t>;
+
+// 32 bit: no int version
+Processor32 *convolution_f_s_32_c = &::convolution_fixed_t<float, struct NOP<float>, float, 32>;
+Processor32 *convolution_f_m_32_c = &::convolution_fixed_t<float, struct MIRROR<float>, float, 32>;
+
+} } } }

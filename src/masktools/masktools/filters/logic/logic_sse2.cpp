@@ -1,0 +1,103 @@
+#include "logic.h"
+
+#ifdef INTEL_INTRINSICS
+
+#include "../../common/simd.h"
+#include "logic_c.h"
+
+namespace {
+
+/* sse2 */
+
+static MT_FORCEINLINE __m128i add_sse2(__m128i a, __m128i b) { return _mm_adds_epu8(a, b); }
+static MT_FORCEINLINE __m128i sub_sse2(__m128i a, __m128i b) { return _mm_subs_epu8(a, b); }
+static MT_FORCEINLINE __m128i nop_sse2(__m128i a, __m128i) { return a; }
+
+static MT_FORCEINLINE __m128i and_sse2_op(const __m128i &a, const __m128i &b, const __m128i&, const __m128i&) { 
+    return _mm_and_si128(a, b); 
+}
+
+static MT_FORCEINLINE __m128i or_sse2_op(const __m128i &a, const __m128i &b, const __m128i&, const __m128i&) { 
+    return _mm_or_si128(a, b); 
+}
+
+static MT_FORCEINLINE __m128i andn_sse2_op(const __m128i &a, const __m128i &b, const __m128i&, const __m128i&) { 
+    return _mm_andnot_si128(a, b); 
+}
+
+static MT_FORCEINLINE __m128i xor_sse2_op(const __m128i &a, const __m128i &b, const __m128i&, const __m128i&) { 
+    return _mm_xor_si128(a, b); 
+}
+
+template <decltype(add_sse2) opa, decltype(add_sse2) opb>
+static MT_FORCEINLINE __m128i min_t_sse2(const __m128i &a, const __m128i &b, const __m128i& th1, const __m128i& th2) { 
+    return _mm_min_epu8(opa(a, th1), opb(b, th2));
+}
+
+template <decltype(add_sse2) opa, decltype(add_sse2) opb>
+static MT_FORCEINLINE __m128i max_t_sse2(const __m128i &a, const __m128i &b, const __m128i& th1, const __m128i& th2) { 
+    return _mm_max_epu8(opa(a, th1), opb(b, th2));
+}
+
+template<decltype(and_sse2_op) op, decltype(_and) op_c>
+    void logic_t_sse2(uint8_t *pDst, ptrdiff_t nDstPitch, const uint8_t *pSrc, ptrdiff_t nSrcPitch, int nWidth, int nHeight, uint8_t nThresholdDestination, uint8_t nThresholdSource)
+{
+    int wMod32 = (nWidth / 32) * 32;
+    auto pDst2 = pDst;
+    auto pSrc2 = pSrc;
+    auto tDest = _mm_set1_epi8(uint8_t(nThresholdDestination));
+    auto tSource = _mm_set1_epi8(uint8_t(nThresholdSource));
+
+    for ( int j = 0; j < nHeight; ++j ) {
+        for ( int i = 0; i < wMod32; i+=32 ) {
+            auto dst = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pDst+i));
+            auto dst2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pDst+i+16));
+            auto src = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pSrc+i));
+            auto src2 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pSrc+i+16));
+
+            auto result = op(dst, src, tDest, tSource);
+            auto result2 = op(dst2, src2, tDest, tSource);
+
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(pDst+i), result);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(pDst+i+16), result2);
+        }
+        pDst += nDstPitch;
+        pSrc += nSrcPitch;
+    }
+
+    if (nWidth > wMod32) {
+        logic_t<op_c>(pDst2 + wMod32, nDstPitch, pSrc2 + wMod32, nSrcPitch, nWidth - wMod32, nHeight, nThresholdDestination, nThresholdSource);
+    }
+}
+
+} // namespace
+
+namespace Filtering { namespace MaskTools { namespace Filters { namespace Logic {
+
+#define DEFINE_SSE2_VERSIONS(name) \
+Processor *and_##name  = &logic_t_sse2<and_sse2_op, _and>; \
+Processor *or_##name   = &logic_t_sse2<or_sse2_op, _or>; \
+Processor *andn_##name = &logic_t_sse2<andn_sse2_op, andn>; \
+Processor *xor_##name  = &logic_t_sse2<xor_sse2_op, _xor>;
+
+DEFINE_SSE2_VERSIONS(sse2)
+
+#define DEFINE_SILLY_SSE2_VERSIONS(mode, name) \
+Processor *mode##_##name         = &logic_t_sse2<mode##_t_sse2<nop_sse2, nop_sse2>, mode##_t<nop, nop>>; \
+Processor *mode##sub_##name      = &logic_t_sse2<mode##_t_sse2<nop_sse2, sub_sse2>, mode##_t<nop, sub>>; \
+Processor *mode##add_##name      = &logic_t_sse2<mode##_t_sse2<nop_sse2, add_sse2>, mode##_t<nop, add>>; \
+Processor *sub##mode##_##name    = &logic_t_sse2<mode##_t_sse2<sub_sse2, nop_sse2>, mode##_t<sub, nop>>; \
+Processor *sub##mode##sub_##name = &logic_t_sse2<mode##_t_sse2<sub_sse2, sub_sse2>, mode##_t<sub, sub>>; \
+Processor *sub##mode##add_##name = &logic_t_sse2<mode##_t_sse2<sub_sse2, add_sse2>, mode##_t<sub, add>>; \
+Processor *add##mode##_##name    = &logic_t_sse2<mode##_t_sse2<add_sse2, nop_sse2>, mode##_t<add, nop>>; \
+Processor *add##mode##sub_##name = &logic_t_sse2<mode##_t_sse2<add_sse2, sub_sse2>, mode##_t<add, sub>>; \
+Processor *add##mode##add_##name = &logic_t_sse2<mode##_t_sse2<add_sse2, add_sse2>, mode##_t<add, add>>;
+
+DEFINE_SILLY_SSE2_VERSIONS(min, sse2)
+DEFINE_SILLY_SSE2_VERSIONS(max, sse2)
+#undef DEFINE_SILLY_SSE2_VERSIONS
+#undef DEFINE_SSE2_VERSIONS
+
+} } } }
+
+#endif // INTEL_INTRINSICS

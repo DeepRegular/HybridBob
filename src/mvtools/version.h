@@ -1,0 +1,2 @@
+#define FILEVERSION_VAL 2,7,49
+#define FILEVERSION_STR "2.7.49"
