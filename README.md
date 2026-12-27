@@ -125,7 +125,7 @@ QTGMC のスクリプトは入れておらず、同じ手順を C++ で組み直
 
 mvtools2 と nnedi3 のフィルターは、1 つを複数のスレッドから同時に呼べません。そのまま 1 つの DLL に入れると、AviSynth+ の保護が内側のフィルターまで届かず、`Prefetch` で落ちます。そこで、同じフィルターをいくつか用意しておき、空いているものを使うようにしました(`src/pool.cpp`)。
 
-次の処理は、結果を変えずに速くしてあります。もとのソースに手を入れた箇所には `[HybridBob]` と書いてあります。
+次の処理は、結果を変えずに速くしてあります。高速化のためにもとのソースへ手を入れた箇所には、`[HybridBob]` と書いてあります。
 
 - 動き探索では、最大 8 個の候補をまとめて比べます(`src/mvtools/BlockKernels_avx2.cpp`)。
 - masktools の表引きは、式の直接計算に替えました。計算結果が表と 65536 通りすべて一致したときだけ使います(`lutxy_avx2.cpp`)。
@@ -147,7 +147,12 @@ Linux で `./build-linux-cross.sh` を実行します。clang・lld・llvm(llvm-
 | [mvtools](https://github.com/pinterf/mvtools) | e14a4ff | GPL-2.0-or-later |
 | [masktools](https://github.com/pinterf/masktools) | 29a1074 | MIT(`src/masktools/LICENSE`) |
 | [RgTools](https://github.com/pinterf/RgTools) | 207d6ad | MIT(`src/rgtools/LICENSE`) |
-| [NNEDI3](https://github.com/jpsdr/NNEDI3) | TIVTC24P6 に入れたもの(スレッドプールを除去) | GPL / LGPL(`src/nnedi3`) |
+| [NNEDI3](https://github.com/jpsdr/NNEDI3) | v0.9.4.71 | GPL-2.0-or-later(`src/nnedi3/gpl.txt`) |
+
+NNEDI3 からは、64bit 用の補間処理だけを取り込みました。次の 2 つは外してあります。
+
+- **内蔵のスレッド機能**: 並列処理は AviSynth+ の `Prefetch` で行うため、不要です。
+- **AVX-512 用の処理**: 動作を確認できる CPU が手元にないためです。AVX2 までの処理は残しています。
 
 # English
 
