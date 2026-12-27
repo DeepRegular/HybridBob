@@ -67,7 +67,7 @@ HybridBob_Bob(preset="Fast")
 
 ## 元になった関数
 
-このプラグインは、次のスクリプト関数を C++ で書き直したものです。位相ごとのフィールドの組み方、引数の意味と既定値は、この関数に従っています。
+このプラグインは、putin さんがブログ「メモ置き場」で 2012 年に公開したスクリプト関数を C++ で書き直したものです。もとは AutoVfr と組み合わせて使う 60fps 化関数の例として紹介されていました([紹介記事](https://web.archive.org/web/20240211013414/http://putin999.blog.fc2.com/blog-entry-31.html)、[HybridBob.avs](https://web.archive.org/web/20240211013512/http://putin999.web.fc2.com/HybridBob.avs)。どちらも Internet Archive の保存ページ)。位相ごとのフィールドの組み方、引数の意味と既定値は、この関数に従っています。
 
 ```
 Function HybridBob(clip c, int frame_ref,int "txt_area",string "bob_func",bool "top",bool "show")
@@ -100,8 +100,6 @@ Function HybridBob(clip c, int frame_ref,int "txt_area",string "bob_func",bool "
 ```
 
 元の関数は、テロップの範囲の処理を QTGMC に任せています。プラグインでは、その部分も DLL に内蔵しました。
-
-関数の作者は確認できていません。ご存じの方は Issues でお知らせください。
 
 ## 元の関数との違い
 
@@ -158,7 +156,7 @@ NNEDI3 からは、64bit 用の補間処理だけを取り込みました。次�
 
 An AviSynth+ plugin for 29.97i video that mixes 3:2 telecined 24p with true 60i titles, such as rolling credits. It returns 59.94p: the titles are bobbed with motion compensation, the rest is put back together from matching fields.
 
-It is a C++ rewrite of the AviSynth script function `HybridBob` ([listed above](#元になった関数)) and takes the same arguments. The parts of QTGMC, mvtools2, masktools2, RgTools and nnedi3 that it needs are built into the one DLL.
+It is a C++ rewrite of the AviSynth script function `HybridBob` ([listed above](#元になった関数)), [published by putin in 2012](https://web.archive.org/web/20240211013414/http://putin999.blog.fc2.com/blog-entry-31.html), and takes the same arguments. The parts of QTGMC, mvtools2, masktools2, RgTools and nnedi3 that it needs are built into the one DLL.
 
 Unpack the zip from [Releases](https://github.com/DeepRegular/HybridBob/releases) and copy `x64/HybridBob.dll` to `plugins64+`.
 
