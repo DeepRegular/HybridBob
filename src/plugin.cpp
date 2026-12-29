@@ -199,6 +199,11 @@ AVSValue __cdecl CreateHybridBob(AVSValue args, void*, IScriptEnvironment* env)
   return new HybridBob(clip, text, first, last, pattern, text_height, top, v8, env);
 }
 
+const VerticalFunctions& vertical_for(int cpu)
+{
+  return cpu & CPUF_AVX2 ? vertical_avx2 : cpu & CPUF_AVX ? vertical_avx : cpu & CPUF_SSE4_1 ? vertical_sse41 : vertical_sse2;
+}
+
 // The first "planes" planes; the others are left undefined
 class Vertical : public GenericVideoFilter
 {
@@ -209,7 +214,7 @@ class Vertical : public GenericVideoFilter
 public:
   Vertical(PClip c, int _radius, bool expand, int _planes, bool v8, IScriptEnvironment* env)
     : GenericVideoFilter(c), radius(_radius), planes(std::min(_planes, vi.NumComponents())),
-    process((env->GetCPUFlags() & CPUF_AVX2 ? vertical_avx2 : vertical_sse2).process[vi.ComponentSize() == 2][expand]), has_v8(v8) {}
+    process(vertical_for(env->GetCPUFlags()).process[vi.ComponentSize() == 2][expand]), has_v8(v8) {}
 
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override
   {

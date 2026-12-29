@@ -1,5 +1,5 @@
 /*
-**   See vertical.h. Compiled twice, for the instruction set of the including file.
+**   See vertical.h. Compiled several times, for the instruction set of the including file.
 **
 **   This program is free software; you can redistribute it and/or modify
 **   it under the terms of the GNU General Public License as published by

@@ -9,4 +9,4 @@ struct VerticalFunctions
   // [two bytes per pixel][expand]
   void (*process[2][2])(uint8_t* dst, ptrdiff_t dst_pitch, const uint8_t* src, ptrdiff_t src_pitch, int width, int height, int radius);
 };
-extern const VerticalFunctions vertical_sse2, vertical_avx2;
+extern const VerticalFunctions vertical_sse2, vertical_sse41, vertical_avx, vertical_avx2;
